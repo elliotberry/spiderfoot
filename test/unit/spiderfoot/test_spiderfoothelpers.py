@@ -42,6 +42,47 @@ class TestSpiderFootHelpers(unittest.TestCase):
         target_type = SpiderFootHelpers.targetTypeFromString("1HesYJSP1QqcyPEjnQ9vzBL1wujruNGe7R")
         self.assertEqual('BITCOIN_ADDRESS', target_type)
 
+    def test_target_type_accepts_pasted_forms(self):
+        cases = {
+            "  spiderfoot.net  ": "INTERNET_NAME",
+            "https://spiderfoot.net/path?q=1": "INTERNET_NAME",
+            "http://1.2.3.4:8080/admin": "IP_ADDRESS",
+            "spiderfoot.net.": "INTERNET_NAME",
+            "spiderfoot.net:443": "INTERNET_NAME",
+            "*.spiderfoot.net": "INTERNET_NAME",
+            "spiderfoot.net/docs": "INTERNET_NAME",
+            "AS13335": "BGP_AS_OWNER",
+            "asn 13335": "BGP_AS_OWNER",
+            "&quot;Jane Doe&quot;": "HUMAN_NAME",
+            "\u201cJane Doe\u201d": "HUMAN_NAME",
+            "Jane Doe": "HUMAN_NAME",
+            "jsmith": "USERNAME",
+            "+1 (415) 555-2671": "PHONE_NUMBER",
+            "[2606:4700:4700::1111]": "IPV6_ADDRESS",
+            "münchen.de": "INTERNET_NAME",
+        }
+        for seed, expected in cases.items():
+            with self.subTest(seed=seed):
+                self.assertEqual(expected, SpiderFootHelpers.targetTypeFromString(seed))
+
+    def test_canonical_target_strips_url_and_quotes(self):
+        self.assertEqual(
+            "spiderfoot.net",
+            SpiderFootHelpers.canonicalTarget("https://SpiderFoot.net/a", "INTERNET_NAME"),
+        )
+        self.assertEqual(
+            "Jane Doe",
+            SpiderFootHelpers.canonicalTarget('"Jane Doe"', "HUMAN_NAME"),
+        )
+        self.assertEqual(
+            "13335",
+            SpiderFootHelpers.canonicalTarget("AS13335", "BGP_AS_OWNER"),
+        )
+        self.assertEqual(
+            "1HesYJSP1QqcyPEjnQ9vzBL1wujruNGe7R",
+            SpiderFootHelpers.canonicalTarget("1HesYJSP1QqcyPEjnQ9vzBL1wujruNGe7R", "BITCOIN_ADDRESS"),
+        )
+
     def test_target_type_invalid_seed_should_return_none(self):
         target_type = SpiderFootHelpers.targetTypeFromString(None)
         self.assertEqual(None, target_type)

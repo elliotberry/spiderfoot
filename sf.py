@@ -309,19 +309,13 @@ def start_scan(sfConfig: dict, sfModules: dict, args, loggingQueue) -> None:
         sys.exit(-1)
 
     target = args.s
-    # Usernames and names - quoted on the commandline - won't have quotes,
-    # so add them.
-    if " " in target:
-        target = f"\"{target}\""
-    if "." not in target and not target.startswith("+") and '"' not in target:
-        target = f"\"{target}\""
     targetType = SpiderFootHelpers.targetTypeFromString(target)
 
     if not targetType:
         log.error(f"Could not determine target type. Invalid target: {target}")
         sys.exit(-1)
 
-    target = target.strip('"')
+    target = SpiderFootHelpers.canonicalTarget(target, targetType)
 
     modlist = list()
     if not args.t and not args.m and not args.u:

@@ -54,7 +54,7 @@ class bcolors:
 
 
 class SpiderFootCli(cmd.Cmd):
-    version = "4.2.0"
+    version = "4.2.1"
     pipecmd = None
     output = None
     modules = []

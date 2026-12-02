@@ -841,13 +841,9 @@ class SpiderFootWebUi:
 
         targetType = SpiderFootHelpers.targetTypeFromString(scantarget)
         if not targetType:
-            # It must then be a name, as a re-run scan should always have a clean
-            # target. Put quotes around the target value and try to determine the
-            # target type again.
-            targetType = SpiderFootHelpers.targetTypeFromString(f'"{scantarget}"')
+            return self.error("Invalid target type. Could not recognize it as a target SpiderFoot supports.")
 
-        if targetType not in ["HUMAN_NAME", "BITCOIN_ADDRESS"]:
-            scantarget = scantarget.lower()
+        scantarget = SpiderFootHelpers.canonicalTarget(scantarget, targetType)
 
         # Start running a new scan
         scanId = SpiderFootHelpers.genScanInstanceId()
@@ -902,6 +898,8 @@ class SpiderFootWebUi:
             if targetType is None:
                 # Should never be triggered for a re-run scan..
                 return self.error("Invalid target type. Could not recognize it as a target SpiderFoot supports.")
+
+            scantarget = SpiderFootHelpers.canonicalTarget(scantarget, targetType)
 
             # Start running a new scan
             scanId = SpiderFootHelpers.genScanInstanceId()
@@ -1424,7 +1422,13 @@ class SpiderFootWebUi:
             HTTPRedirect: redirect to new scan info page
         """
         scanname = self.cleanUserInput([scanname])[0]
-        scantarget = self.cleanUserInput([scantarget])[0]
+        # Do not HTML-escape the target before classifying it. cleanUserInput()
+        # turns the documented "Jane Doe" / "jsmith" forms into &quot;...&quot;,
+        # which then matches no target type. Templates escape on display.
+        if isinstance(scantarget, str):
+            scantarget = scantarget.strip()
+        else:
+            scantarget = ""
 
         # Rate limit concurrent scans
         max_scans = self.config.get('_maxscans', 10)
@@ -1474,7 +1478,11 @@ class SpiderFootWebUi:
                 cherrypy.response.headers['Content-Type'] = "application/json; charset=utf-8"
                 return json.dumps(["ERROR", "Unrecognised target type."]).encode('utf-8')
 
-            return self.error("Invalid target type. Could not recognize it as a target SpiderFoot supports.")
+            return self.error(
+                "Invalid target type. Could not recognize it as a target SpiderFoot supports. "
+                "Use a domain or URL, an IP address or subnet, an e-mail address, a phone number, "
+                "an ASN (AS13335 or 13335), a bitcoin address, a username, or a person's name."
+            )
 
         # Swap the globalscantable for the database handler
         dbh = SpiderFootDb(self.config)
@@ -1532,11 +1540,9 @@ class SpiderFootWebUi:
         if "sfp__stor_stdout" in modlist:
             modlist.remove("sfp__stor_stdout")
 
-        # Start running a new scan
-        if targetType in ["HUMAN_NAME", "USERNAME", "BITCOIN_ADDRESS"]:
-            scantarget = scantarget.replace("\"", "")
-        else:
-            scantarget = scantarget.lower()
+        # Store the normalized seed (hostname from a URL, digits from AS1234,
+        # quotes removed from names) rather than the raw form the user pasted.
+        scantarget = SpiderFootHelpers.canonicalTarget(scantarget, targetType)
 
         # Start running a new scan
         scanId = SpiderFootHelpers.genScanInstanceId()

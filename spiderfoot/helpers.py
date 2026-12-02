@@ -209,18 +209,96 @@ class SpiderFootHelpers():
         return correlationRulesRaw
 
     @staticmethod
-    def targetTypeFromString(target: str) -> typing.Optional[str]:
-        """Return the scan target seed data type for the specified scan target input.
+    def _prepareTargetForTyping(target: str) -> str:
+        """Normalize user input before target-type matching.
+
+        Quotes that mark a human name or username are preserved so the
+        type patterns can still see them. URLs are reduced to a hostname,
+        and incidental punctuation (whitespace, a trailing dot, a port,
+        a wildcard prefix) is removed.
 
         Args:
-            target (str): scan target seed input
+            target (str): raw scan target
 
         Returns:
-            str: scan target seed data type
+            str: value to run the type patterns against
         """
-        if not target:
-            return None
+        value = html.unescape(target).strip()
+        # A second pass covers values that were escaped twice (&amp;quot;).
+        value = html.unescape(value).strip()
+        value = (
+            value.replace("\u201c", '"')
+            .replace("\u201d", '"')
+            .replace("\u2018", "'")
+            .replace("\u2019", "'")
+        )
+        if not value:
+            return ""
 
+        if value.lower().startswith("mailto:"):
+            value = value[7:].strip()
+
+        from_url = False
+        if "://" in value or value.startswith("//"):
+            parsed = urllib.parse.urlparse(value if "://" in value else "http:" + value)
+            if parsed.hostname:
+                value = parsed.hostname
+                from_url = True
+
+        if not from_url:
+            if value.endswith("/") and not re.search(r"/\d+/$", value):
+                value = value.rstrip("/")
+            is_cidr = re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}/\d+", value) or re.fullmatch(
+                r"[0-9a-f:]+::/\d+", value, re.IGNORECASE
+            )
+            if "/" in value and not is_cidr:
+                head = value.split("/", 1)[0]
+                if head:
+                    value = head
+
+        if value.startswith("*."):
+            value = value[2:]
+
+        if len(value) > 1 and value.endswith(".") and " " not in value and '"' not in value:
+            value = value[:-1]
+
+        as_match = re.fullmatch(r"AS(?:N)?\s*(\d+)", value, re.IGNORECASE)
+        if as_match:
+            value = as_match.group(1)
+
+        bracket = re.fullmatch(r"\[([0-9a-fA-F:]+)\](?::\d{1,5})?", value)
+        if bracket:
+            value = bracket.group(1)
+        else:
+            port = re.fullmatch(r"([^:\s]+):(\d{1,5})", value)
+            if port and port.group(1).count(":") == 0:
+                value = port.group(1)
+
+        if value.startswith("+") or value.startswith("00"):
+            compact = re.sub(r"[\s().\-]", "", value)
+            if compact.startswith("00") and compact[2:].isdigit():
+                compact = "+" + compact[2:]
+            if re.fullmatch(r"\+\d+", compact):
+                value = compact
+
+        if " " not in value and '"' not in value and any(ord(ch) > 127 for ch in value):
+            try:
+                value = value.encode("idna").decode("ascii")
+            except Exception:
+                pass
+
+        return value.strip()
+
+    @staticmethod
+    def _matchTargetType(target: str) -> typing.Optional[str]:
+        """Match an already-normalized target string to a seed type.
+
+        Args:
+            target (str): normalized target
+
+        Returns:
+            str: seed data type, or None
+        """
         # NOTE: the regex order is important
         regexToType = [
             {r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$": "IP_ADDRESS"},
@@ -236,13 +314,73 @@ class SpiderFootHelpers():
             {r"^(bc(0([ac-hj-np-z02-9]{39}|[ac-hj-np-z02-9]{59})|1[ac-hj-np-z02-9]{8,87})|[13][a-km-zA-HJ-NP-Z1-9]{25,35})$": "BITCOIN_ADDRESS"},
         ]
 
-        # Parse the target and set the target type
         for rxpair in regexToType:
             rx = list(rxpair.keys())[0]
             if re.match(rx, target, re.IGNORECASE | re.UNICODE):
                 return list(rxpair.values())[0]
 
         return None
+
+    @staticmethod
+    def targetTypeFromString(target: str) -> typing.Optional[str]:
+        """Return the scan target seed data type for the specified scan target input.
+
+        Accepts the canonical forms plus the values people actually paste:
+        full URLs, host:port, a trailing dot or slash, a leading "*." ,
+        ASN prefixes (AS13335), phone numbers with spaces, internationalized
+        domain names, and names or usernames wrapped in straight, curly,
+        or HTML-escaped quotes. A single word with no dot is a username.
+        Any other value that contains a space is a human name.
+
+        Args:
+            target (str): scan target seed input
+
+        Returns:
+            str: scan target seed data type
+        """
+        if not isinstance(target, str) or not target.strip():
+            return None
+
+        prepared = SpiderFootHelpers._prepareTargetForTyping(target)
+        if not prepared:
+            return None
+
+        target_type = SpiderFootHelpers._matchTargetType(prepared)
+        if target_type:
+            return target_type
+
+        # The CLI used to wrap any spaced value in quotes, which the
+        # HUMAN_NAME pattern then accepted. Do that here so the web UI
+        # and the CLI agree, including for names that are not pure letters.
+        if " " in prepared and '"' not in prepared:
+            quoted_type = SpiderFootHelpers._matchTargetType(f'"{prepared}"')
+            if quoted_type == "HUMAN_NAME":
+                return quoted_type
+
+        # A single token that cannot be a domain, IP, or ASN is a username.
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]{0,63}", prepared):
+            return "USERNAME"
+
+        return None
+
+    @staticmethod
+    def canonicalTarget(target: str, targetType: str) -> str:
+        """Return the target value that should be stored and scanned.
+
+        Args:
+            target (str): raw scan target
+            targetType (str): type from targetTypeFromString()
+
+        Returns:
+            str: normalized target value
+        """
+        prepared = SpiderFootHelpers._prepareTargetForTyping(target)
+        if targetType in ("HUMAN_NAME", "USERNAME", "BITCOIN_ADDRESS"):
+            if len(prepared) >= 2 and prepared[0] == '"' and prepared[-1] == '"':
+                prepared = prepared[1:-1].strip()
+            return prepared
+
+        return prepared.lower()
 
     @staticmethod
     def urlRelativeToAbsolute(url: str) -> typing.Optional[str]:

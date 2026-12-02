@@ -188,7 +188,7 @@ class TestSpiderFootWebUiRoutes(helper.CPWebCase):
         self.assertInBody('Invalid request: scan target was not specified.')
 
     def test_startscan_unrecognized_scan_target_returns_error(self):
-        self.getPage("/startscan?scanname=example-scan&scantarget=invalid-target&modulelist=doesnotexist&typelist=doesnotexist&usecase=doesnotexist")
+        self.getPage("/startscan?scanname=example-scan&scantarget=***&modulelist=doesnotexist&typelist=doesnotexist&usecase=doesnotexist")
         self.assertStatus('200 OK')
         self.assertInBody('Invalid target type. Could not recognize it as a target SpiderFoot supports.')
 
